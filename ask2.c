@@ -9,13 +9,14 @@ typedef struct {
 
 
 int main(int argc, char** argv) {
-  int my_rank, size, len, num;
+  int my_rank, size, len, num, base, rem, offset = 0;
   int local_sum = 0, global_sum, local_min, local_max, max_num, min_num;
   int *vector, *recv, *local_prefix, *prefix_sums;
   float avg, local_var = 0, var;
   float *local_d, *d;
   ValPos local_max_d, global_max_d;
   int my_prefix_sum = 0, prev_prefix_sum, running;
+  int *sendcnts, *displs;
 
   int check = MPI_Init(&argc, &argv);
   if(check != 0) {
@@ -29,6 +30,10 @@ int main(int argc, char** argv) {
   if(my_rank == 0) {
     printf("give the size of the vector\n");
     scanf("%d", &len);
+    if(size > len) {
+      printf("Make sure you give p < n\n");
+      MPI_Abort(MPI_COMM_WORLD, -1);
+    } 
     vector = (int*)malloc(sizeof(int) * len);
     for(int i = 0; i < len; i++) {
       printf("number %d -> ", i + 1);
@@ -36,11 +41,23 @@ int main(int argc, char** argv) {
       scanf("%d", &vector[i]);
     }
   }
-
   MPI_Bcast(&len, 1, MPI_INT, 0, MPI_COMM_WORLD);
-  num = len / size;
+
+  base = len / size;
+  rem = len % size;
+
+  sendcnts = (int*)malloc(sizeof(int) * size);
+  displs = (int*)malloc(sizeof(int) * size);
+  for(int i = 0; i < size; i++) {
+    sendcnts[i] = base + (rem > i ? 1 : 0);
+    displs[i] = offset;
+    offset += sendcnts[i];
+  }
+
+  num = sendcnts[my_rank];
   recv = (int*)malloc(sizeof(int) * num);
-  MPI_Scatter(vector, num, MPI_INT, recv, num, MPI_INT, 0, MPI_COMM_WORLD);
+ 
+  MPI_Scatterv(vector, sendcnts, displs, MPI_INT, recv, num, MPI_INT, 0, MPI_COMM_WORLD);
   local_min = recv[0];
   local_max = recv[0];
   for(int i = 0; i < num; i++) {
@@ -72,6 +89,7 @@ int main(int argc, char** argv) {
   }
   MPI_Reduce(&local_var, &var, 1, MPI_FLOAT, MPI_SUM, 0, MPI_COMM_WORLD);
   if (my_rank == 0) {
+    var /= len;
     printf("var is %2f\n", var);
   }
 
@@ -84,7 +102,7 @@ int main(int argc, char** argv) {
   if(my_rank == 0) {
     d = (float*)malloc(sizeof(float) * len);
   }
-  MPI_Gather(local_d, num, MPI_FLOAT, d, num, MPI_FLOAT, 0, MPI_COMM_WORLD);
+  MPI_Gatherv(local_d, num, MPI_FLOAT, d, sendcnts, displs, MPI_FLOAT, 0, MPI_COMM_WORLD);
 
   if (my_rank == 0) {
     putchar('\n');
@@ -95,11 +113,11 @@ int main(int argc, char** argv) {
   }
 
   local_max_d.value = local_d[0];
-  local_max_d.index = my_rank * num;
+  local_max_d.index = displs[my_rank];
   for(int i = 0; i < num; i++) {
     if(local_max_d.value < local_d[i]) {
       local_max_d.value = local_d[i];
-      local_max_d.index = my_rank * num + i;
+      local_max_d.index = displs[my_rank] + i;
     }
   }
   MPI_Reduce(&local_max_d, &global_max_d, 1, MPI_FLOAT_INT, MPI_MAXLOC, 0, MPI_COMM_WORLD);
@@ -122,7 +140,7 @@ int main(int argc, char** argv) {
   if(my_rank == 0) {
     prefix_sums = (int*)malloc(sizeof(int) * len);
   }
-  MPI_Gather(local_prefix, num, MPI_INT, prefix_sums, num, MPI_INT, 0, MPI_COMM_WORLD);
+  MPI_Gatherv(local_prefix, num, MPI_INT, prefix_sums, sendcnts, displs, MPI_INT, 0, MPI_COMM_WORLD);
   if(my_rank == 0) {
     putchar('\n');
     printf("Prefix sums:\n");
@@ -131,13 +149,15 @@ int main(int argc, char** argv) {
     }
   }
 
-
+  free(displs);
+  free(sendcnts);
   free(local_prefix);
   free(recv);
   free(local_d);
   if(my_rank == 0) {
     free(vector);
     free(d);
+    free(prefix_sums);
   }
 
   MPI_Finalize();
