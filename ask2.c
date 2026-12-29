@@ -7,9 +7,45 @@ typedef struct {
   int index;
 }ValPos;
 
+void main_func(int, int);
 
 int main(int argc, char** argv) {
-  int my_rank, size, len, num, base, rem, offset = 0;
+  int check = MPI_Init(&argc, &argv);
+  if(check != 0) {
+    printf("mpi initialization error\n");
+    MPI_Abort(MPI_COMM_WORLD, check);
+  }
+
+  int my_rank, size;
+
+  MPI_Comm_rank(MPI_COMM_WORLD, &my_rank);
+  MPI_Comm_size(MPI_COMM_WORLD, &size);
+
+  int choice = 0;
+  do {
+    if(my_rank == 0) {
+       printf("Welcome to the menu\n");
+       printf("[1]... Use main function\n");
+       printf("[2]... Exit\n");
+       printf("select -> ");
+       fflush(stdout);
+       scanf("%d", &choice);
+    }
+
+    MPI_Bcast(&choice, 1, MPI_INT, 0, MPI_COMM_WORLD);
+    switch(choice) {
+      case 1: main_func(my_rank, size); break;
+      case 2: break;
+      default: break;
+    }
+  }while(choice != 2);
+
+  MPI_Finalize();
+  return 0;
+}
+
+void main_func(int my_rank, int size) {
+  int len, num, base, rem, offset = 0;
   int local_sum = 0, global_sum, local_min, local_max, max_num, min_num;
   int *vector, *recv, *local_prefix, *prefix_sums;
   float avg, local_var = 0, var;
@@ -17,15 +53,6 @@ int main(int argc, char** argv) {
   ValPos local_max_d, global_max_d;
   int my_prefix_sum = 0, prev_prefix_sum, running;
   int *sendcnts, *displs;
-
-  int check = MPI_Init(&argc, &argv);
-  if(check != 0) {
-    printf("mpi initialization error\n");
-    MPI_Abort(MPI_COMM_WORLD, check);
-  }
-  
-  MPI_Comm_rank(MPI_COMM_WORLD, &my_rank);
-  MPI_Comm_size(MPI_COMM_WORLD, &size);
 
   if(my_rank == 0) {
     printf("give the size of the vector\n");
@@ -148,18 +175,5 @@ int main(int argc, char** argv) {
       printf("prefix sum at %d -> %d\n", i+1, prefix_sums[i]);
     }
   }
-
-  free(displs);
-  free(sendcnts);
-  free(local_prefix);
-  free(recv);
-  free(local_d);
-  if(my_rank == 0) {
-    free(vector);
-    free(d);
-    free(prefix_sums);
-  }
-
-  MPI_Finalize();
-  return 0;
 }
+
